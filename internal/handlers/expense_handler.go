@@ -17,6 +17,7 @@ import (
 type ExpenseHandler struct {
 	expenses   *repository.ExpenseRepository
 	categories *repository.CategoryRepository
+	errorHandler *ErrorHandler
 	indexTmpl  *template.Template
 	addTmpl    *template.Template
 	editTmpl   *template.Template
@@ -26,6 +27,7 @@ type ExpenseHandler struct {
 func NewExpenseHandler(
 	expenses *repository.ExpenseRepository,
 	categories *repository.CategoryRepository,
+	errorHandler *ErrorHandler,
 ) *ExpenseHandler {
 	layout := filepath.Join("web", "templates", "layout.html")
 	index := filepath.Join("web", "templates", "index.html")
@@ -34,12 +36,13 @@ func NewExpenseHandler(
 	stats := filepath.Join("web", "templates", "stats.html")
 
 	return &ExpenseHandler{
-		expenses:   expenses,
-		categories: categories,
-		indexTmpl:  template.Must(template.ParseFiles(layout, index)),
-		addTmpl:    template.Must(template.ParseFiles(layout, add)),
-		editTmpl:   template.Must(template.ParseFiles(layout, edit)),
-		statsTmpl:  template.Must(template.ParseFiles(layout, stats)),
+		expenses:     expenses,
+		categories:   categories,
+		errorHandler: errorHandler,
+		indexTmpl:    template.Must(template.ParseFiles(layout, index)),
+		addTmpl:      template.Must(template.ParseFiles(layout, add)),
+		editTmpl:     template.Must(template.ParseFiles(layout, edit)),
+		statsTmpl:    template.Must(template.ParseFiles(layout, stats)),
 	}
 }
 
@@ -120,19 +123,23 @@ func (h *ExpenseHandler) CreateExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	amount, err := strconv.ParseFloat(r.FormValue("amount"), 64)
+	amountStr := r.FormValue("amount")
+	amount, err := strconv.ParseFloat(amountStr, 64)
 	if err != nil || amount <= 0 {
-		http.Error(w, "Некорректная сумма", http.StatusBadRequest)
+		h.renderAddForm(w, r, amountStr, r.FormValue("description"), r.FormValue("date"), r.FormValue("category_id"), "Сумма должна быть положительным числом.")
 		return
 	}
+
 	description := r.FormValue("description")
 	if description == "" {
-		http.Error(w, "Описание не может быть пустым", http.StatusBadRequest)
+		h.renderAddForm(w, r, amountStr, description, r.FormValue("date"), r.FormValue("category_id"), "Описание не может быть пустым.")
 		return
 	}
-	date, err := time.Parse("2006-01-02", r.FormValue("date"))
+
+	dateStr := r.FormValue("date")
+	date, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {
-		http.Error(w, "Некорректная дата", http.StatusBadRequest)
+		h.renderAddForm(w, r, amountStr, description, dateStr, r.FormValue("category_id"), "Некорректная дата.")
 		return
 	}
 
@@ -149,7 +156,7 @@ func (h *ExpenseHandler) CreateExpense(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		log.Printf("Create: %v", err)
-		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		h.renderAddForm(w, r, amountStr, description, dateStr, r.FormValue("category_id"), "Не удалось сохранить трату.")
 		return
 	}
 
@@ -171,7 +178,7 @@ func (h *ExpenseHandler) EditPage(w http.ResponseWriter, r *http.Request) {
 
 	exp, err := h.expenses.GetByID(userID, id)
 	if errors.Is(err, repository.ErrNotFound) {
-		http.NotFound(w, r)
+		h.errorHandler.NotFound(w, r)
 		return
 	}
 	if err != nil {
@@ -225,19 +232,23 @@ func (h *ExpenseHandler) UpdateExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	amount, err := strconv.ParseFloat(r.FormValue("amount"), 64)
+	amountStr := r.FormValue("amount")
+	amount, err := strconv.ParseFloat(amountStr, 64)
 	if err != nil || amount <= 0 {
-		http.Error(w, "Некорректная сумма", http.StatusBadRequest)
+		h.renderEditForm(w, r, id, amountStr, r.FormValue("description"), r.FormValue("date"), r.FormValue("category_id"), "Сумма должна быть положительным числом.")
 		return
 	}
+
 	description := r.FormValue("description")
 	if description == "" {
-		http.Error(w, "Описание не может быть пустым", http.StatusBadRequest)
+		h.renderEditForm(w, r, id, amountStr, description, r.FormValue("date"), r.FormValue("category_id"), "Описание не может быть пустым.")
 		return
 	}
-	date, err := time.Parse("2006-01-02", r.FormValue("date"))
+
+	dateStr := r.FormValue("date")
+	date, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {
-		http.Error(w, "Некорректная дата", http.StatusBadRequest)
+		h.renderEditForm(w, r, id, amountStr, description, dateStr, r.FormValue("category_id"), "Некорректная дата.")
 		return
 	}
 
@@ -254,12 +265,12 @@ func (h *ExpenseHandler) UpdateExpense(w http.ResponseWriter, r *http.Request) {
 		CategoryID:  categoryID,
 	})
 	if errors.Is(err, repository.ErrNotFound) {
-		http.NotFound(w, r)
+		h.errorHandler.NotFound(w, r)
 		return
 	}
 	if err != nil {
 		log.Printf("Update: %v", err)
-		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		h.renderEditForm(w, r, id, amountStr, description, dateStr, r.FormValue("category_id"), "Не удалось обновить трату.")
 		return
 	}
 
@@ -322,6 +333,63 @@ func parseFilter(r *http.Request) repository.ExpenseFilter {
 		}
 	}
 	return f
+}
+
+func (h *ExpenseHandler) renderAddForm(w http.ResponseWriter, r *http.Request, amount, description, date, categoryID, errMsg string) {
+	cats, err := h.categories.GetAll()
+	if err != nil {
+		log.Printf("CategoryRepo.GetAll: %v", err)
+		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		return
+	}
+
+	var catID int64
+	if cid, err := strconv.ParseInt(categoryID, 10, 64); err == nil {
+		catID = cid
+	}
+
+	data := map[string]any{
+		"Title":      "Добавить трату",
+		"Action":     "/expenses",
+		"Categories": cats,
+		"CategoryID": catID,
+		"Amount":     amount,
+		"Description": description,
+		"Date":       date,
+		"Error":      errMsg,
+	}
+	if err := h.addTmpl.ExecuteTemplate(w, "layout", data); err != nil {
+		log.Printf("add template: %v", err)
+	}
+}
+
+func (h *ExpenseHandler) renderEditForm(w http.ResponseWriter, r *http.Request, id int64, amount, description, date, categoryID, errMsg string) {
+	cats, err := h.categories.GetAll()
+	if err != nil {
+		log.Printf("CategoryRepo.GetAll: %v", err)
+		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		return
+	}
+
+	var catID int64
+	if cid, err := strconv.ParseInt(categoryID, 10, 64); err == nil {
+		catID = cid
+	}
+
+	data := map[string]any{
+		"Title":       "Редактировать трату",
+		"Action":      "/expenses/update",
+		"ID":          id,
+		"Categories":  cats,
+		"CategoryID":  catID,
+		"Amount":      amount,
+		"Description": description,
+		"Date":        date,
+		"Error":       errMsg,
+	}
+	if err := h.editTmpl.ExecuteTemplate(w, "layout", data); err != nil {
+		log.Printf("edit template: %v", err)
+	}
 }
 
 // StatsPage — HTML-страница статистики трат.

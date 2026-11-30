@@ -1,6 +1,10 @@
 {{define "content"}}
 <h2>Редактировать трату</h2>
 
+{{if .Error}}
+<p class="error">{{.Error}}</p>
+{{end}}
+
 <form method="POST" action="{{.Action}}">
     <input type="hidden" name="id" value="{{.ID}}">
 

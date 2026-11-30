@@ -10,6 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"expenses/internal/handlers"
+	"expenses/internal/middleware"
 	"expenses/internal/repository"
 )
 
@@ -34,12 +35,17 @@ func main() {
 	userRepo := repository.NewUserRepository(db)
 	sessionRepo := repository.NewSessionRepository(db)
 
+	// Обработчики ошибок
+	errorHandler := handlers.NewErrorHandler()
+
 	// Обработчики
-	expenseHandler := handlers.NewExpenseHandler(expenseRepo, categoryRepo)
+	expenseHandler := handlers.NewExpenseHandler(expenseRepo, categoryRepo, errorHandler)
 	authHandler := handlers.NewAuthHandler(userRepo, sessionRepo)
 
 	// Middleware
 	authMiddleware := handlers.NewAuthMiddleware(sessionRepo)
+	loggingMiddleware := middleware.NewLoggingMiddleware()
+	recoveryMiddleware := middleware.NewRecoveryMiddleware(errorHandler.InternalServerError)
 
 	mux := http.NewServeMux()
 
@@ -66,10 +72,15 @@ func main() {
 	fs := http.FileServer(http.Dir("web/static"))
 	mux.Handle("/static/", http.StripPrefix("/static/", fs))
 
+	// Оборачиваем весь сервер в middleware: логирование + восстановление после паники
+	var handler http.Handler = mux
+	handler = loggingMiddleware.Logger(handler)
+	handler = recoveryMiddleware.Recovery(handler)
+
 	addr := ":8080"
 	log.Printf("Сервер запущен: http://localhost%s", addr)
 
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := http.ListenAndServe(addr, handler); err != nil {
 		log.Fatal(err)
 	}
 }
