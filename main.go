@@ -56,6 +56,9 @@ func main() {
 	protected.HandleFunc("/expenses/edit", expenseHandler.EditPage)
 	protected.HandleFunc("/expenses/update", expenseHandler.UpdateExpense)
 	protected.HandleFunc("/expenses/delete", expenseHandler.DeleteExpense)
+	protected.HandleFunc("/stats", expenseHandler.StatsPage)
+	protected.HandleFunc("/api/stats/by-category", expenseHandler.StatsByCategory)
+	protected.HandleFunc("/api/stats/by-month", expenseHandler.StatsByMonth)
 
 	mux.Handle("/", authMiddleware.RequireAuth(protected))
 

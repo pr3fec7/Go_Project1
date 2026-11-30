@@ -58,3 +58,28 @@ button {
     display: block;
     margin-top: 0.25rem;
 }
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1.5rem;
+    margin-top: 1.5rem;
+}
+
+.stat-card {
+    background: #fafafa;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 1rem;
+}
+
+.stat-card h3 {
+    margin-top: 0;
+    font-size: 1.1rem;
+    text-align: center;
+}
+
+.stat-card canvas {
+    max-width: 100%;
+    height: auto !important;
+}

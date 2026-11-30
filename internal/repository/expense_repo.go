@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -153,4 +154,69 @@ func (r *ExpenseRepository) Delete(userID, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// GetStatsByCategory возвращает сумму трат, сгруппированную по категориям, за выбранный период.
+// Учитывает только траты конкретного пользователя.
+func (r *ExpenseRepository) GetStatsByCategory(userID int64, from, to *time.Time) ([]models.CategoryStat, error) {
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT COALESCE(c.name, 'Без категории'), SUM(e.amount)
+		FROM expenses e
+		LEFT JOIN categories c ON c.id = e.category_id
+		WHERE e.user_id = ?
+	`)
+	args := []any{userID}
+
+	if from != nil {
+		sb.WriteString(" AND e.date >= ?")
+		args = append(args, from.Format("2006-01-02"))
+	}
+	if to != nil {
+		sb.WriteString(" AND e.date <= ?")
+		args = append(args, to.Format("2006-01-02"))
+	}
+	sb.WriteString(" GROUP BY c.name ORDER BY SUM(e.amount) DESC")
+
+	rows, err := r.db.Query(sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var stats []models.CategoryStat
+	for rows.Next() {
+		var s models.CategoryStat
+		if err := rows.Scan(&s.CategoryName, &s.Total); err != nil {
+			return nil, err
+		}
+		stats = append(stats, s)
+	}
+	return stats, rows.Err()
+}
+
+// GetStatsByMonth возвращает сумму трат по месяцам за выбранный год.
+// Учитывает только траты конкретного пользователя.
+func (r *ExpenseRepository) GetStatsByMonth(userID int64, year int) ([]models.MonthStat, error) {
+	rows, err := r.db.Query(`
+		SELECT CAST(strftime('%m', e.date) AS INTEGER) AS month, SUM(e.amount)
+		FROM expenses e
+		WHERE e.user_id = ? AND strftime('%Y', e.date) = ?
+		GROUP BY month
+		ORDER BY month
+	`, userID, fmt.Sprintf("%d", year))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var stats []models.MonthStat
+	for rows.Next() {
+		var s models.MonthStat
+		if err := rows.Scan(&s.Month, &s.Total); err != nil {
+			return nil, err
+		}
+		stats = append(stats, s)
+	}
+	return stats, rows.Err()
 }

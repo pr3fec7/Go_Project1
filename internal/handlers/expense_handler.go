@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"html/template"
 	"log"
@@ -19,6 +20,7 @@ type ExpenseHandler struct {
 	indexTmpl  *template.Template
 	addTmpl    *template.Template
 	editTmpl   *template.Template
+	statsTmpl  *template.Template
 }
 
 func NewExpenseHandler(
@@ -29,6 +31,7 @@ func NewExpenseHandler(
 	index := filepath.Join("web", "templates", "index.html")
 	add := filepath.Join("web", "templates", "add.html")
 	edit := filepath.Join("web", "templates", "edit.html")
+	stats := filepath.Join("web", "templates", "stats.html")
 
 	return &ExpenseHandler{
 		expenses:   expenses,
@@ -36,6 +39,7 @@ func NewExpenseHandler(
 		indexTmpl:  template.Must(template.ParseFiles(layout, index)),
 		addTmpl:    template.Must(template.ParseFiles(layout, add)),
 		editTmpl:   template.Must(template.ParseFiles(layout, edit)),
+		statsTmpl:  template.Must(template.ParseFiles(layout, stats)),
 	}
 }
 
@@ -318,4 +322,84 @@ func parseFilter(r *http.Request) repository.ExpenseFilter {
 		}
 	}
 	return f
+}
+
+// StatsPage — HTML-страница статистики трат.
+func (h *ExpenseHandler) StatsPage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := GetUserID(r)
+	if !ok {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	_ = userID
+
+	data := map[string]any{
+		"Title": "Статистика трат",
+	}
+	if err := h.statsTmpl.ExecuteTemplate(w, "layout", data); err != nil {
+		log.Printf("stats template: %v", err)
+	}
+}
+
+// StatsByCategory — JSON-эндпоинт: сумма трат по категориям за период.
+// Query-параметры: from (YYYY-MM-DD), to (YYYY-MM-DD) — опционально.
+func (h *ExpenseHandler) StatsByCategory(w http.ResponseWriter, r *http.Request) {
+	userID, ok := GetUserID(r)
+	if !ok {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	var from, to *time.Time
+	if fromStr := r.URL.Query().Get("from"); fromStr != "" {
+		if t, err := time.Parse("2006-01-02", fromStr); err == nil {
+			from = &t
+		}
+	}
+	if toStr := r.URL.Query().Get("to"); toStr != "" {
+		if t, err := time.Parse("2006-01-02", toStr); err == nil {
+			to = &t
+		}
+	}
+
+	stats, err := h.expenses.GetStatsByCategory(userID, from, to)
+	if err != nil {
+		log.Printf("GetStatsByCategory: %v", err)
+		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(stats); err != nil {
+		log.Printf("json encode by-category: %v", err)
+	}
+}
+
+// StatsByMonth — JSON-эндпоинт: сумма трат по месяцам за год.
+// Query-параметр: year (например, 2025) — опционально, по умолчанию текущий год.
+func (h *ExpenseHandler) StatsByMonth(w http.ResponseWriter, r *http.Request) {
+	userID, ok := GetUserID(r)
+	if !ok {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	year := time.Now().Year()
+	if yearStr := r.URL.Query().Get("year"); yearStr != "" {
+		if y, err := strconv.Atoi(yearStr); err == nil {
+			year = y
+		}
+	}
+
+	stats, err := h.expenses.GetStatsByMonth(userID, year)
+	if err != nil {
+		log.Printf("GetStatsByMonth: %v", err)
+		http.Error(w, "Внутренняя ошибка", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(stats); err != nil {
+		log.Printf("json encode by-month: %v", err)
+	}
 }

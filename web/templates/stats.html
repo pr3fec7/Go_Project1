@@ -1,0 +1,121 @@
+{{define "content"}}
+<h2>Статистика трат</h2>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <h3>По категориям</h3>
+        <canvas id="categoryChart" width="400" height="300"></canvas>
+    </div>
+    <div class="stat-card">
+        <h3>По месяцам</h3>
+        <canvas id="monthChart" width="400" height="300"></canvas>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+    const categoryColors = [
+        '#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f',
+        '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ab'
+    ];
+
+    // Загрузка данных по категориям
+    fetch('/api/stats/by-category')
+        .then(response => {
+            if (!response.ok) throw new Error('Ошибка загрузки статистики по категориям');
+            return response.json();
+        })
+        .then(data => {
+            const ctx = document.getElementById('categoryChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: data.map(d => d.category_name),
+                    datasets: [{
+                        data: data.map(d => d.total),
+                        backgroundColor: categoryColors,
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: 'Расходы по категориям'
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(ctx) {
+                                    return ctx.label + ': ' + ctx.parsed + ' руб.';
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        })
+        .catch(error => {
+            console.error(error);
+            document.getElementById('categoryChart').insertAdjacentHTML('afterend',
+                '<p class="error">Не удалось загрузить статистику по категориям.</p>');
+        });
+
+    // Загрузка данных по месяцам (текущий год)
+    const currentYear = new Date().getFullYear();
+    fetch('/api/stats/by-month?year=' + currentYear)
+        .then(response => {
+            if (!response.ok) throw new Error('Ошибка загрузки статистики по месяцам');
+            return response.json();
+        })
+        .then(data => {
+            const monthNames = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн',
+                'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+            const labels = [];
+            const values = [];
+            for (let m = 1; m <= 12; m++) {
+                labels.push(monthNames[m - 1]);
+                const found = data.find(d => d.month === m);
+                values.push(found ? found.total : 0);
+            }
+
+            const ctx = document.getElementById('monthChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Расходы, руб.',
+                        data: values,
+                        backgroundColor: 'rgba(78, 121, 167, 0.7)',
+                        borderColor: 'rgba(78, 121, 167, 1)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: 'Расходы по месяцам (' + currentYear + ')'
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Сумма, руб.'
+                            }
+                        }
+                    }
+                }
+            });
+        })
+        .catch(error => {
+            console.error(error);
+            document.getElementById('monthChart').insertAdjacentHTML('afterend',
+                '<p class="error">Не удалось загрузить статистику по месяцам.</p>');
+        });
+</script>
+{{end}}
